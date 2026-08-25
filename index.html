@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>RayQuake-EEWモニター</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    html, body { width:100%; height:100%; margin:0; }
+    #map { width:100%; height:100%; background:#001690; }
+
+    #testPanel {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: #ffffffcc;
+      padding: 10px;
+      border-radius: 6px;
+      font-size: 14px;
+      z-index: 9999;
+    }
+
+    #geojsonError {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: #ccf0ff;
+      padding: 8px;
+      border-radius: 6px;
+      font-size: 13px;
+      z-index: 9999;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+  <div id="geojsonError" style="position:fixed; left:0; bottom:0;">
+    ⚠ 都道府県データを読み込めませんでした
+  </div>
+
+  <div id="testPanel">
+    <div><b>テスト震源</b></div>
+
+    緯度: <input id="tLat" type="number" step="0.01" value="35"><br>
+    経度: <input id="tLon" type="number" step="0.01" value="135"><br>
+
+    <div style="margin-top:5px;">
+      <label><input type="radio" name="method" value="IPF" checked> IPF法</label><br>
+      <label><input type="radio" name="method" value="PLUM"> PLUM法</label>
+    </div>
+
+    <button onclick="startTest()">テスト地震発生</button>
+  </div>
+
+  <script>
+    "use strict";
+
+    const map = L.map("map").setView([35, 135], 5);
+
+    L.tileLayer(
+      "https://www.jma.go.jp/tile/jma/gray-cities/{z}/{x}/{y}.png",
+      {
+        minZoom: 4,
+        maxZoom: 7,
+        maxNativeZoom: 10,
+      }
+    ).addTo(map);
+
+    const P_SPEED = 6.0;
+    const S_SPEED = 3.5;
+
+    let hypoLat = null;
+    let hypoLon = null;
+    let originTime = null;
+
+    let pCircle = null;
+    let sCircle = null;
+    let hypoMarker = null;
+
+    let testMode = false;
+    let currentMethod = "IPF";
+
+    const prefNameMap = {
+      "Hokkai Do": "北海道",
+      "Aomori Ken": "青森県",
+      "Iwate Ken": "岩手県",
+      "Miyagi Ken": "宮城県",
+      "Akita Ken": "秋田県",
+      "Yamagata Ken": "山形県",
+      "Fukushima Ken": "福島県",
+      "Ibaraki Ken": "茨城県",
+      "Tochigi Ken": "栃木県",
+      "Gunma Ken": "群馬県",
+      "Saitama Ken": "埼玉県",
+      "Chiba Ken": "千葉県",
+      "Tokyo To": "東京都",
+      "Kanagawa Ken": "神奈川県",
+      "Niigata Ken": "新潟県",
+      "Toyama Ken": "富山県",
+      "Ishikawa Ken": "石川県",
+      "Fukui Ken": "福井県",
+      "Yamanashi Ken": "山梨県",
+      "Nagano Ken": "長野県",
+      "Gifu Ken": "岐阜県",
+      "Shizuoka Ken": "静岡県",
+      "Aichi Ken": "愛知県",
+      "Mie Ken": "三重県",
+      "Shiga Ken": "滋賀県",
+      "Kyoto Fu": "京都府",
+      "Osaka Fu": "大阪府",
+      "Hyogo Ken": "兵庫県",
+      "Nara Ken": "奈良県",
+      "Wakayama Ken": "和歌山県",
+      "Tottori Ken": "鳥取県",
+      "Shimane Ken": "島根県",
+      "Okayama Ken": "岡山県",
+      "Hiroshima Ken": "広島県",
+      "Yamaguchi Ken": "山口県",
+      "Tokushima Ken": "徳島県",
+      "Kagawa Ken": "香川県",
+      "Ehime Ken": "愛媛県",
+      "Kochi Ken": "高知県",
+      "Fukuoka Ken": "福岡県",
+      "Saga Ken": "佐賀県",
+      "Nagasaki Ken": "長崎県",
+      "Kumamoto Ken": "熊本県",
+      "Oita Ken": "大分県",
+      "Miyazaki Ken": "宮崎県",
+      "Kagoshima Ken": "鹿児島県",
+      "Okinawa Ken": "沖縄県"
+    };
+
+    const normalizeTable = {
+      "北海道": "北海道",
+      "青森": "青森県",
+      "岩手": "岩手県",
+      "宮城": "宮城県",
+      "秋田": "秋田県",
+      "山形": "山形県",
+      "福島": "福島県",
+      "茨城": "茨城県",
+      "栃木": "栃木県",
+      "群馬": "群馬県",
+      "埼玉": "埼玉県",
+      "千葉": "千葉県",
+      "東京": "東京都",
+      "神奈川": "神奈川県",
+      "新潟": "新潟県",
+      "富山": "富山県",
+      "石川": "石川県",
+      "福井": "福井県",
+      "山梨": "山梨県",
+      "長野": "長野県",
+      "岐阜": "岐阜県",
+      "静岡": "静岡県",
+      "愛知": "愛知県",
+      "三重": "三重県",
+      "滋賀": "滋賀県",
+      "京都": "京都府",
+      "大阪": "大阪府",
+      "兵庫": "兵庫県",
+      "奈良": "奈良県",
+      "和歌山": "和歌山県",
+      "鳥取": "鳥取県",
+      "島根": "島根県",
+      "岡山": "岡山県",
+      "広島": "広島県",
+      "山口": "山口県",
+      "徳島": "徳島県",
+      "香川": "香川県",
+      "愛媛": "愛媛県",
+      "高知": "高知県",
+      "福岡": "福岡県",
+      "佐賀": "佐賀県",
+      "長崎": "長崎県",
+      "熊本": "熊本県",
+      "大分": "大分県",
+      "宮崎": "宮崎県",
+      "鹿児島": "鹿児島県",
+      "沖縄": "沖縄県"
+    };
+
+    // ★ WarnArea の「○○県北部」「○○地方」なども都道府県に正規化
+    function normalizePrefName(name) {
+      if (!name) return "";
+      // 余計な空白を除去
+      const s = String(name).trim();
+
+      // 先頭一致で都道府県を決める（例: "大阪府北部" → "大阪府"）
+      for (const key in normalizeTable) {
+        if (s.startsWith(key)) {
+          return normalizeTable[key];
+        }
+      }
+      // 完全一致も一応見る
+      return normalizeTable[s] || s;
+    }
+
+    function getIntensityColor(intStr) {
+      if (intStr == null || intStr === "") return "#00000000";
+
+      const s = String(intStr).replace(/\s/g, "");
+
+      // 数値（3.5 など）が来た場合
+      const num = parseFloat(s);
+      if (!isNaN(num)) {
+        if (num >= 7) return "#b40068";
+        if (num >= 6.5) return "#a50021";
+        if (num >= 6.0) return "#ff2800";
+        if (num >= 5.5) return "#ff9900";
+        if (num >= 5.0) return "#ffe600";
+        if (num >= 4.0) return "#fae696";
+        if (num >= 3.0) return "#0041ff";
+        if (num >= 2.0) return "##00aaff";
+        if (num >= 1.0) return "#f2f2ff";
+        return "#00000000";
+      }
+      
+      if (s.includes("7"))   return "#b40068";
+      if (s.includes("6強") || s.includes("6+")) return "#a50021";
+      if (s.includes("6弱") || s.includes("6-")) return "#ff2800";
+      if (s.includes("5強") || s.includes("5+")) return "#ff9900";
+      if (s.includes("5弱") || s.includes("5-")) return "#ffe600";
+      if (s.includes("4"))   return "#fae696";
+      if (s.includes("3"))   return "#0041ff";
+      if (s.includes("2"))   return "#00aaff";
+      if (s.includes("1"))   return "#f2f2ff";
+
+      return "#00000000";
+    }
+
+    let prefGeoJsonLayer = null;
+    let currentIntensityByPref = {};
+
+    function stylePrefFeature(feature) {
+      const name = feature.properties?.nam;
+      const intensity = currentIntensityByPref[name] || null;
+      const color = getIntensityColor(intensity);
+
+      return {
+        color: "#666666",
+        weight: 1,
+        fillColor: color,
+        fillOpacity: intensity ? 0.6 : 0.0
+      };
+    }
+
+    function onEachPrefFeature(feature, layer) {
+      const name = feature.properties?.nam;
+      const intensity = currentIntensityByPref[name] || "不明";
+      layer.bindTooltip(`${name} / 推定震度: ${intensity}`);
+    }
+
+    // ★ pref.geojson 読み込み
+    fetch("./pref.geojson")
+      .then(res => {
+        if (!res.ok) throw new Error("HTTPエラー: " + res.status);
+        return res.json();
+      })
+      .then(geojson => {
+        // 英語名 → 日本語名へ変換して properties.nam に格納
+        geojson.features.forEach(f => {
+          const en = f.properties.name;
+          const jp = prefNameMap[en] || en;
+          f.properties.nam = jp;
+        });
+
+        prefGeoJsonLayer = L.geoJSON(geojson, {
+          style: stylePrefFeature,
+          onEachFeature: onEachPrefFeature
+        }).addTo(map);
+      })
+      .catch(err => {
+        document.getElementById("geojsonError").style.display = "block";
+        console.error("都道府県GeoJSON読み込みエラー:", err);
+      });
+
+    // ★ WarnArea から都道府県別震度マップを更新
+    function updatePrefIntensity(warnArea) {
+      currentIntensityByPref = {};
+
+      if (Array.isArray(warnArea)) {
+        warnArea.forEach(area => {
+          const raw =
+            area.Pref ||
+            area.Name ||
+            area.Area ||
+            "";
+          const name = normalizePrefName(raw);
+          const intensity =
+            area.Intensity ??
+            area.MaxIntensity ??
+            area.ForecastIntensity ??
+            "";
+          if (name) currentIntensityByPref[name] = intensity;
+        });
+      }
+
+      if (prefGeoJsonLayer) {
+        prefGeoJsonLayer.setStyle(stylePrefFeature);
+        prefGeoJsonLayer.eachLayer(layer => {
+          const f = layer.feature;
+          const name = f.properties?.nam;
+          const intensity = currentIntensityByPref[name] || "不明";
+          layer.bindTooltip(`${name} / 推定震度: ${intensity}`);
+        });
+      }
+    }
+
+    function drawIPF(lat, lon) {
+      currentMethod = "IPF";
+
+      if (hypoMarker) map.removeLayer(hypoMarker);
+
+      const icon = L.icon({
+        iconUrl: "./img/EEWIPF.svg",
+        iconSize: [40, 40],
+        iconAnchor: [20, 20]
+      });
+
+      hypoMarker = L.marker([lat, lon], { icon })
+        .addTo(map)
+        .bindTooltip("IPF法によって推定された震源");
+    }
+
+    function drawPLUM(lat, lon) {
+      currentMethod = "PLUM";
+
+      if (hypoMarker) map.removeLayer(hypoMarker);
+
+      const icon = L.icon({
+        iconUrl: "./img/EEWPLUM.svg",
+        iconSize: [40, 40],
+        iconAnchor: [20, 20]
+      });
+
+      hypoMarker = L.marker([lat, lon], { icon })
+        .addTo(map)
+        .bindTooltip("強い加速度を検出ーPLUM法による仮定震源要素");
+    }
+
+    const ws = new WebSocket("wss://ws-api.wolfx.jp/jma_eew");
+
+    ws.onmessage = (event) => {
+      if (testMode) return;
+
+      try {
+        const data = JSON.parse(event.data);
+
+        if (data.isAssumption === true) {
+          hypoLat = Number(data.Latitude);
+          hypoLon = Number(data.Longitude);
+          originTime = new Date(data.OriginTime);
+
+          drawPLUM(hypoLat, hypoLon);
+
+          if (data.WarnArea) updatePrefIntensity(data.WarnArea);
+
+          return;
+        }
+
+        if (data.Latitude && data.Longitude && data.OriginTime) {
+          hypoLat = Number(data.Latitude);
+          hypoLon = Number(data.Longitude);
+          originTime = new Date(data.OriginTime);
+
+          drawIPF(hypoLat, hypoLon);
+
+          if (data.WarnArea) updatePrefIntensity(data.WarnArea);
+        }
+
+      } catch (e) {
+        console.log("EEW解析エラー", e);
+      }
+    };
+
+    function drawWaves() {
+      if (currentMethod === "PLUM") return;
+      if (!hypoLat || !hypoLon || !originTime) return;
+
+      const now = new Date();
+      const elapsedSec = (now - originTime) / 1000;
+
+      const pRadius = P_SPEED * elapsedSec * 1000;
+      const sRadius = S_SPEED * elapsedSec * 1000;
+
+      if (pCircle) map.removeLayer(pCircle);
+      if (sCircle) map.removeLayer(sCircle);
+
+      pCircle = L.circle([hypoLat, hypoLon], {
+        radius: pRadius,
+        color: "#00aaff",
+        weight: 2,
+        fillOpacity: 0
+      }).addTo(map);
+
+      sCircle = L.circle([hypoLat, hypoLon], {
+        radius: sRadius,
+        color: "#ff0000",
+        weight: 2,
+        fillOpacity: 0
+      }).addTo(map);
+    }
+
+    setInterval(drawWaves, 10);
+
+    function startTest() {
+      testMode = true;
+
+      hypoLat = Number(document.getElementById("tLat").value);
+      hypoLon = Number(document.getElementById("tLon").value);
+      originTime = new Date();
+
+      const method = document.querySelector('input[name="method"]:checked').value;
+
+      if (method === "IPF") {
+        drawIPF(hypoLat, hypoLon);
+      } else {
+        drawPLUM(hypoLat, hypoLon);
+      }
+
+      updatePrefIntensity([
+        { Name: "兵庫県", Intensity: "5強" },  
+        { Name: "大阪府", Intensity: "5弱" },
+        { Name: "京都府", Intensity: "5弱" },
+        { Name: "岡山県", Intensity: "5弱" },  
+        { Name: "香川県", Intensity: "5弱" },  
+        { Name: "徳島県", Intensity: "5弱" },
+        { Name: "鳥取県", Intensity: "4" },  
+        { Name: "広島県", Intensity: "4" },  
+        { Name: "滋賀県", Intensity: "4" },  
+        { Name: "和歌山県", Intensity: "4" },  
+        { Name: "滋賀県", Intensity: "4" },  
+        { Name: "奈良県", Intensity: "4" },  
+        { Name: "三重県", Intensity: "4" },  
+        { Name: "福井県", Intensity: "4" },  
+        { Name: "島根県", Intensity: "4" },  
+        { Name: "高知県", Intensity: "4" },  
+        { Name: "岐阜県", Intensity: "3" },  
+        { Name: "石川県", Intensity: "3" },    
+        { Name: "岐阜県", Intensity: "3" },  
+        { Name: "石川県", Intensity: "3" },  
+        { Name: "山口県", Intensity: "3" },  
+        { Name: "愛媛県", Intensity: "3" },  
+        { Name: "愛知県", Intensity: "3" },  
+        { Name: "富山県", Intensity: "3" },  
+
+      ]);
+    
+
+        
+
+    }
+
+  </script>
+</body>
+</html>
